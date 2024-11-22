@@ -146,15 +146,16 @@ def assert_archive_contains(name, archive, expected, type = None, **kwargs):
         fail("type must be 'tar' or 'zip', not " + type)
 
     # Command to list the files in the archive
-    command = "unzip -Z1" if type == "zip" else "tar -tf"
+    command = "unzip -Z1" if type == "zip" else "$(BSDTAR_BIN) -tf"
 
-    # -f $actual: use this file to contain one pattern per line
+    # -f $1: use this file to contain one pattern per line
     # -F: treat each pattern as a plain string, not a regex
     # -x: match whole lines only
     # -v: only print lines which don't match
-    grep = "grep -F -x -v -f $actual"
+    grep = "grep -F -x -v -f $1"
 
     script_name = "_gen_assert_" + name
+    actual_name = "_actual_" + name
     expected_name = "_expected_" + name
 
     if types.is_list(expected):
@@ -166,13 +167,19 @@ def assert_archive_contains(name, archive, expected, type = None, **kwargs):
     else:
         expected_name = expected
 
+    native.genrule(
+        name = actual_name,
+        cmd = "{} $< > $@".format(command),
+        srcs = [archive],
+        outs = [actual_name + ".mf"],
+        toolchains = ["@bsd_tar_toolchains//:resolved_toolchain"],
+    )
+
     write_file(
         name = script_name,
         out = "assert_{}.sh".format(name),
         content = [
             "#!/usr/bin/env bash",
-            "actual=$(mktemp)",
-            "{} $1 > $actual".format(command),
             "# Grep exits 1 if no matches, which is success for this test.",
             "if {} $2; then".format(grep),
             "  echo",
@@ -185,8 +192,8 @@ def assert_archive_contains(name, archive, expected, type = None, **kwargs):
     native.sh_test(
         name = name,
         srcs = [script_name],
-        args = ["$(rootpath %s)" % archive, "$(rootpath %s)" % expected_name],
-        data = [archive, expected_name],
+        args = ["$(rootpath %s)" % actual_name, "$(rootpath %s)" % expected_name],
+        data = [actual_name, expected_name],
         timeout = "short",
         **kwargs
     )
